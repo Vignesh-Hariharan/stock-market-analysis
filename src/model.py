@@ -21,8 +21,8 @@ def load_data(db_path, ticker):
     """Load data from SQLite database"""
     try:
         with sqlite3.connect(db_path) as conn:
-            query = f"SELECT * FROM stock_data WHERE Ticker='{ticker}'"
-            df = pd.read_sql_query(query, conn)
+            query = "SELECT * FROM stock_data WHERE Ticker=?"
+            df = pd.read_sql_query(query, conn, params=(ticker,))
         logger.info(f"Successfully loaded {len(df)} rows of data")
         # Convert 'Date' column to datetime
         df['Date'] = pd.to_datetime(df['Date'])
@@ -123,11 +123,13 @@ def predict_future(model, last_sequence, target_scaler, steps=30):
         logger.error(f"IndexError: {e}. The last sequence has incorrect dimensions: {last_sequence.shape}")
         return future_predictions
 
+    # Feature order: Open=0, High=1, Low=2, Close=3, Volume=4
+    close_idx = 3
     for _ in range(steps):
         prediction = model.predict(current_sequence)
         future_predictions.append(prediction[0])
         current_sequence = np.roll(current_sequence, -1, axis=1)
-        current_sequence[0, -1, 0] = prediction[0, 0]
+        current_sequence[0, -1, close_idx] = prediction[0, 0]
 
     future_predictions = np.array(future_predictions)
     future_predictions = target_scaler.inverse_transform(future_predictions)

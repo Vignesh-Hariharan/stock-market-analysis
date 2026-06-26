@@ -20,8 +20,8 @@ def load_stock_data(file_path):
         df = pd.read_csv(file_path)
         df['Date'] = pd.to_datetime(df['Date'])
         df.set_index('Date', inplace=True)
-        df.fillna(method='ffill', inplace=True)  # Fill missing data
-        df.fillna(method='bfill', inplace=True)  # Backward fill if necessary
+        df.ffill(inplace=True)
+        df.bfill(inplace=True)
         logger.info(f"Successfully loaded {len(df)} rows of data from {file_path}")
         return df
     except Exception as e:
