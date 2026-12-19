@@ -29,7 +29,7 @@ def fetch_stock_data(ticker, start_date, end_date, retries=3, backoff_factor=2):
     for attempt in range(retries):
         try:
             logger.info(f"Fetching stock data for {ticker} from {start_date} to {end_date}, attempt {attempt + 1}")
-            stock_data = yf.download(ticker, start=start_date, end=end_date)
+            stock_data = yf.download(ticker, start=start_date, end=end_date, auto_adjust=False, multi_level_index=False, progress=False)
             
             if stock_data.empty:
                 logger.warning(f"No data found for {ticker}. Please check if the ticker is valid.")
@@ -81,8 +81,8 @@ def calculate_technical_indicators(df):
     df['BB_lower'] = df['BB_middle'] - 2 * df['Close'].rolling(window=20).std()
 
     # Handle NaN values
-    df.fillna(method='ffill', inplace=True)  # Forward fill missing values
-    df.fillna(method='bfill', inplace=True)  # Backward fill if necessary
+    df.ffill(inplace=True)
+    df.bfill(inplace=True)
 
     return df
 
