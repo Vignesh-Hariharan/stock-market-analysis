@@ -4,7 +4,6 @@ import sqlite3
 import os
 import logging
 from sklearn.preprocessing import MinMaxScaler
-from sklearn.model_selection import train_test_split
 from tensorflow.keras.models import Sequential
 from tensorflow.keras.layers import Dense, LSTM, Dropout
 from tensorflow.keras.callbacks import EarlyStopping, ModelCheckpoint, ReduceLROnPlateau
@@ -31,27 +30,35 @@ def load_data(db_path, ticker):
         logger.error(f"Error loading data from {db_path}: {e}")
         raise
 
-def prepare_data(df, sequence_length=60):
-    """Prepare data for LSTM model"""
-    df = df.sort_values('Date')
+def prepare_data(df, sequence_length=60, val_frac=0.15, test_frac=0.15):
+    """Split by date into train / validation / test, then build LSTM windows.
+
+    The scalers are fit on the training rows only, so their min/max never see
+    later prices. Each window uses only the days before its target day.
+    """
+    df = df.sort_values('Date').reset_index(drop=True)
     features = df[['Open', 'High', 'Low', 'Close', 'Volume']].values
-    target = df['Close'].values
+    target = df['Close'].values.reshape(-1, 1)
 
-    feature_scaler = MinMaxScaler(feature_range=(0, 1))
-    target_scaler = MinMaxScaler(feature_range=(0, 1))
+    n = len(df)
+    val_start = int(n * (1 - val_frac - test_frac))
+    test_start = int(n * (1 - test_frac))
 
-    scaled_features = feature_scaler.fit_transform(features)
-    scaled_target = target_scaler.fit_transform(target.reshape(-1, 1))
+    feature_scaler = MinMaxScaler(feature_range=(0, 1)).fit(features[:val_start])
+    target_scaler = MinMaxScaler(feature_range=(0, 1)).fit(target[:val_start])
+    scaled_features = feature_scaler.transform(features)
+    scaled_target = target_scaler.transform(target)
 
-    X, y = [], []
-    for i in range(sequence_length, len(df)):
-        X.append(scaled_features[i-sequence_length:i])
+    splits = {'train': ([], [], []), 'val': ([], [], []), 'test': ([], [], [])}
+    for i in range(sequence_length, n):
+        name = 'train' if i < val_start else 'val' if i < test_start else 'test'
+        X, y, prev_close = splits[name]
+        X.append(scaled_features[i - sequence_length:i])
         y.append(scaled_target[i])
+        prev_close.append(target[i - 1, 0])
 
-    X, y = np.array(X), np.array(y)
-    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, shuffle=False)
-
-    return X_train, X_test, y_train, y_test, feature_scaler, target_scaler
+    data = {name: tuple(np.array(part) for part in parts) for name, parts in splits.items()}
+    return data, feature_scaler, target_scaler
 
 def build_model(input_shape):
     """Build and compile LSTM model"""
@@ -65,8 +72,8 @@ def build_model(input_shape):
     model.compile(optimizer=Adam(learning_rate=0.001), loss='mean_squared_error')
     return model
 
-def train_model(model, X_train, y_train, X_test, y_test, epochs=50, batch_size=32):
-    """Train the LSTM model"""
+def train_model(model, X_train, y_train, X_val, y_val, epochs=50, batch_size=32):
+    """Train the LSTM model, stopping on the validation period (never the test period)"""
     early_stopping = EarlyStopping(monitor='val_loss', patience=10, restore_best_weights=True)
     model_checkpoint = ModelCheckpoint('best_model.keras', save_best_only=True)
     reduce_lr = ReduceLROnPlateau(monitor='val_loss', factor=0.2, patience=5, min_lr=1e-5)
@@ -75,25 +82,24 @@ def train_model(model, X_train, y_train, X_test, y_test, epochs=50, batch_size=3
         X_train, y_train,
         epochs=epochs,
         batch_size=batch_size,
-        validation_data=(X_test, y_test),
+        validation_data=(X_val, y_val),
         callbacks=[early_stopping, model_checkpoint, reduce_lr],
         verbose=1
     )
     return history, model
 
-def evaluate_model(model, X_test, y_test, target_scaler):
-    """Evaluate the model and print metrics"""
+def evaluate_model(model, X_test, y_test, prev_close, target_scaler):
+    """Evaluate on the test period next to a naive baseline (tomorrow = today)"""
     y_pred = model.predict(X_test)
     y_test_inv = target_scaler.inverse_transform(y_test.reshape(-1, 1))
     y_pred_inv = target_scaler.inverse_transform(y_pred)
+    naive = prev_close.reshape(-1, 1)
 
-    mse = mean_squared_error(y_test_inv, y_pred_inv)
-    mae = mean_absolute_error(y_test_inv, y_pred_inv)
-    r2 = r2_score(y_test_inv, y_pred_inv)
-
-    logger.info(f"Mean Squared Error: {mse}")
-    logger.info(f"Mean Absolute Error: {mae}")
-    logger.info(f"R-squared Score: {r2}")
+    for name, pred in (("LSTM", y_pred_inv), ("Naive (previous close)", naive)):
+        rmse = np.sqrt(mean_squared_error(y_test_inv, pred))
+        mae = mean_absolute_error(y_test_inv, pred)
+        r2 = r2_score(y_test_inv, pred)
+        logger.info(f"{name:<24} RMSE {rmse:8.3f}  MAE {mae:8.3f}  R2 {r2:.4f}")
 
     return y_test_inv, y_pred_inv
 
@@ -149,14 +155,17 @@ def main():
     df = load_data(args.db_path, args.ticker)
 
     # Prepare data
-    X_train, X_test, y_train, y_test, feature_scaler, target_scaler = prepare_data(df)
+    data, feature_scaler, target_scaler = prepare_data(df)
+    X_train, y_train, _ = data['train']
+    X_val, y_val, _ = data['val']
+    X_test, y_test, prev_close = data['test']
 
     # Build and train model
     model = build_model(input_shape=(X_train.shape[1], X_train.shape[2]))
-    history, trained_model = train_model(model, X_train, y_train, X_test, y_test, epochs=args.epochs, batch_size=args.batch_size)
+    history, trained_model = train_model(model, X_train, y_train, X_val, y_val, epochs=args.epochs, batch_size=args.batch_size)
 
     # Evaluate model
-    y_test_inv, y_pred_inv = evaluate_model(trained_model, X_test, y_test, target_scaler)
+    y_test_inv, y_pred_inv = evaluate_model(trained_model, X_test, y_test, prev_close, target_scaler)
     plot_results(y_test_inv, y_pred_inv, f"Stock Price Prediction for {args.ticker}")
 
     # Predict future stock prices
