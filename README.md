@@ -66,7 +66,7 @@ python src/visualization.py --tickers AAPL MSFT GOOGL --input_dir data/ --output
 
 1. **Batch only** — `yfinance` returns end-of-day historical data; there is no streaming or real-time feed
 2. **Local storage** — SQLite is used for simplicity; a production version would use Snowflake or Redshift
-3. **Prediction quality** — the data is split by date (70% train, 15% validation, 15% test), the scalers see training rows only, and early stopping watches the validation period. On AAPL 2020–2023, one run gave a test RMSE of 8.04 for the LSTM against 2.12 for simply predicting the previous close. The LSTM does not beat the naive baseline; before the split fix, scalers fit on the full history hid that. This is a pipeline sandbox, not a trading signal
+3. **Prediction quality** — the LSTM does not beat a naive forecast. On AAPL 2020–2023, predicting the previous close gives a test RMSE of 2.12, while three training runs of the LSTM landed between 5.7 and 8.0 (training is not seeded). The data is split by date (70% train, 15% validation, 15% test), the scalers are fit on training rows only, and early stopping watches the validation period. Treat this as a pipeline sandbox, not a trading signal
 4. **Future forecaster** — Multi-step prediction degrades quickly because only the `Close` column is projected forward; auxiliary features (Open, High, Low, Volume) remain stale beyond step 1
 
 ## License
