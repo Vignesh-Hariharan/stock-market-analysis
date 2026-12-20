@@ -2,6 +2,8 @@
 
 An end-to-end pipeline that fetches historical OHLCV stock data, stores it in SQLite, trains a 2-layer LSTM to predict next-day closing price, and generates candlestick and technical indicator charts.
 
+Started in October 2024 as a sandbox for SQLite ETL and Keras sequence models. Updated in December 2026 so the scaling and validation splits are strictly chronological.
+
 > **Note:** Data is fetched via `yfinance`, which returns daily historical OHLCV data (not real-time tick or streaming data).
 
 ## What This Does
@@ -64,7 +66,7 @@ python src/visualization.py --tickers AAPL MSFT GOOGL --input_dir data/ --output
 
 1. **Batch only** — `yfinance` returns end-of-day historical data; there is no streaming or real-time feed
 2. **Local storage** — SQLite is used for simplicity; a production version would use Snowflake or Redshift
-3. **Prediction quality** — LSTM next-day close prediction is a well-known hard problem; the model serves as a demonstration of the ML pipeline, not a trading signal
+3. **Prediction quality** — the data is split by date (70% train, 15% validation, 15% test), the scalers see training rows only, and early stopping watches the validation period. On AAPL 2020–2023, one run gave a test RMSE of 8.04 for the LSTM against 2.12 for simply predicting the previous close. The LSTM does not beat the naive baseline; before the split fix, scalers fit on the full history hid that. This is a pipeline sandbox, not a trading signal
 4. **Future forecaster** — Multi-step prediction degrades quickly because only the `Close` column is projected forward; auxiliary features (Open, High, Low, Volume) remain stale beyond step 1
 
 ## License
